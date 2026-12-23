@@ -38,7 +38,7 @@ The samples are made up and contain no real data.
 | Excel file | [ExcelJS](https://github.com/exceljs/exceljs) for cells and formulas, with chart files added using [JSZip](https://stuk.github.io/jszip/) |
 | Storage | The browser's local storage |
 
-There is no server and no build step. The whole project is `index.html`.
+There is no server and no build step. The whole project is [`docs/index.html`](docs/index.html).
 
 ## Limits
 
