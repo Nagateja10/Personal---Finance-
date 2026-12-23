@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en-IN"><head><meta charset="utf-8">
+<title>Statement reader and budget</title>
+<meta name="description" content="Turns bank and credit card statement PDFs into a monthly budget and variance report. Everything runs in the browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--deep:#071b30;--line:#2b4a6b;--ink:#fff;--soft:#b9cfe3;--sky:#8fd3ff;--pink:#ff5c8a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+section,header{padding:28px max(4vw,16px)}section>*,header>*{max-width:1240px;margin-inline:auto}
+h1{font-weight:300;font-size:clamp(34px,6vw,52px);line-height:1.05;margin-block:0 10px}h2{font-weight:400;font-size:24px;margin-block:0 14px}
+p{margin-block:0 12px;max-width:68ch}
+section>p,header>p{max-width:1240px;padding-right:max(0px,calc(100% - 68ch))}
+section>.ppl{padding-right:0}
+button,select,input{font:inherit;color:var(--ink);background:var(--deep);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:8px 14px}
+button{cursor:pointer}button.main{background:var(--sky);color:#06203a;border-color:var(--sky);font-weight:600}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}.soft{color:var(--soft)}[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+#drop{border:2px dashed var(--sky);border-radius:10px;padding:22px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-block:18px 0}
+#drop.over{background:#12385c}#drop span{flex:1 1 260px}
+#files{display:grid;gap:10px;margin-top:14px}
+.file{background:var(--deep);border-radius:8px;padding:14px 16px}.file b{overflow-wrap:anywhere}
+.file form{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}.file input{flex:1 1 180px}.bad{color:#ff9db9}.ok{color:var(--sky)}
+.file pre{white-space:pre-wrap;font-size:13px;max-height:180px;overflow:auto}
+</style>
+<header>
+<h1>Statement reader</h1>
+<p>Add your bank and credit card statement PDFs. The page lists every transaction, sorts it, and leaves out card bill payments so nothing is counted twice.</p>
+<div id="drop"><button class="main" id="pick">Choose PDFs or a zip</button><span class="soft">Or drop them here. Files and passwords are never uploaded. Transactions are saved in this browser, so each month you only add the new statements.</span>
+<input type="file" id="file" accept="application/pdf,.pdf,.zip,application/zip" multiple hidden></div>
+<div id="files" aria-live="polite"></div><div id="saved" hidden><p id="sinfo"></p><button id="clear">Delete saved transactions</button></div>
+</header>
+
+<style>
+#figs{background:var(--sky);color:#06203a}#figs dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-block:0}
+#figs dt{font-size:15px}#figs dd{margin:0;font-weight:300;font-size:clamp(26px,4.4vw,46px);line-height:1.1}
+#note{margin-bottom:14px;font-weight:600}
+@media(max-width:640px){#figs dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bar{display:grid;grid-template-columns:230px minmax(0,1fr) 92px 118px 130px;gap:12px;align-items:center;padding:5px 0}
+.bar .t{height:18px;background:var(--deep);position:relative;border-radius:3px}.bar i{display:block;height:100%;background:var(--sky);border-radius:3px}.bar u{position:absolute;top:-4px;bottom:-4px;width:3px;background:#fff}
+.bar b{text-align:right;font-weight:400}.bar input{width:100%;text-align:right;padding:6px 8px;min-height:40px}.bar.over i{background:var(--pink)}.bar.over em{color:#ff9db9;font-weight:600}.bar em{font-style:normal;font-size:14px;color:var(--soft)}
+.bar.h{color:var(--soft);font-weight:600;font-size:14px;padding-bottom:0}.bar.h span:nth-child(n+3):not(:last-child){text-align:right}
+#over{font-size:clamp(22px,3.4vw,32px);font-weight:300;line-height:1.2;margin-bottom:6px}
+@media(max-width:760px){.bar{grid-template-columns:minmax(0,1fr) 84px 104px;gap:4px 10px;padding:9px 0;border-bottom:1px solid var(--line)}.bar .t{grid-column:1/4;grid-row:2}.bar em{grid-column:1/4;grid-row:3}.bar.h .t2,.bar.h span:last-child{display:none}.bar.h{border:0}}
+</style>
+<section id="figs"><p id="note">Sample figures. Add a statement to replace them.</p><dl>
+<div><dt>Income</dt><dd id="fIn"></dd></div><div><dt>Spending</dt><dd id="fOut"></dd></div><div><dt>Invested</dt><dd id="fInv"></dd></div><div><dt>Left over</dt><dd id="fLeft"></dd></div></dl></section>
+<style>
+#warn{padding-block:20px;background:var(--deep)}#warn.on{background:var(--pink);color:#2b0010}#warn h2{font-weight:600;margin-bottom:6px}#warn p:last-child{margin-bottom:0}
+.ppl{display:flex;flex-wrap:wrap;gap:8px;max-width:none}.bar small{display:block;color:var(--soft);font-size:13px;line-height:1.3}
+</style>
+<style>
+#check{background:#12385c}.ck{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.ck small{display:block;color:var(--soft);font-size:13px;overflow-wrap:anywhere}.ck select{width:100%}
+@media(max-width:560px){.ck{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="check" hidden><h2 id="chead"></h2><p class="soft">These did not match your budget list. Your choice applies to every payment with that name and is remembered.</p><div id="clist"></div></section>
+<section id="warn" hidden></section>
+<section><h2>Budget and actual</h2><p id="over"></p><p id="bnote" class="soft"></p>
+<div class="tools"><button id="avg">Fill empty budgets with my average month</button></div>
+<div id="bars"></div><details id="rest"><summary>Categories with no spending or budget</summary><div id="bars2"></div></details></section>
+<section><h2>Income and investments</h2><p id="inote" class="soft"></p><div id="ibars"></div></section>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}.tools input{flex:1 1 180px}
+table{width:100%;border-collapse:collapse;font-size:15px}th{text-align:left;font-weight:600;color:var(--soft);padding:8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}td small{display:block;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.n{text-align:right;white-space:nowrap}td select{width:100%;min-height:40px;padding:6px 8px}td select.rev{border-color:var(--pink);border-width:2px}
+.d{white-space:nowrap}
+@media(min-width:861px){td:nth-child(4){width:230px}}
+@media(max-width:860px){table,tbody{display:block}thead{display:none}tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--line);padding:10px 0}td{border:0;padding:3px 0}td:nth-child(1){grid-row:2}td:nth-child(2){grid-row:1}td:nth-child(5){grid-row:1;grid-column:2}td:nth-child(3){grid-row:2;grid-column:2;text-align:right}td:nth-child(4){grid-column:1/3}}
+</style>
+<section><h2>Transactions</h2>
+<p class="soft">Choose a category once and every payment to the same name changes too. The page remembers it for next time.</p>
+<div class="tools"><select id="month" aria-label="Month"></select><select id="show" aria-label="Show"><option value="">All types</option><option>To review</option><option>Income</option><option>Expense</option><option>Investment</option><option>Transfer</option></select>
+<input id="find" type="search" placeholder="Search name or amount" aria-label="Search"><button id="undo" disabled>Undo</button><button class="main" id="save">Download Excel</button></div>
+<p id="msg" role="status" class="soft"></p><div id="copies" class="tools" hidden><button id="cv">Copy variance analysis</button><button id="ct">Copy transactions</button></div>
+<table><thead><tr><th>Date</th><th>Name</th><th>Account</th><th>Category</th><th class="n">Amount</th></tr></thead><tbody id="rows"></tbody></table>
+<button id="more" hidden>Show more</button></section>
+
+<script id="engine">
+const WARN='Money sent to others';
+const INFO={'Salary':'Monthly take-home pay','Investment income':'Bank interest and dividends','Other income':'Freelance work, cash gifts, anything else you earn','Rent':'Monthly rent','Bills and utilities':'Internet, mobile, electricity, gas','Groceries':'Daily groceries, milk, vegetables','Eating out':'Restaurants and food delivery','Transport':'Daily commute, fuel, vehicle servicing','Travel':'Trips only: tickets, hotels, spending while away','Shopping':'Clothes and personal care','Health':'Gym, doctor, medicines','Entertainment and subscriptions':'Movies, Netflix, YouTube','Learning':'Courses, books, AI tools','Family and gifts':'Money spent on family','Insurance':'Health, life and vehicle insurance','Donations':'Charity and religious donations','Loans and EMIs':'Actual loans only','Bank charges':'Card fees, interest, penalties','Cash withdrawn':'ATM cash you cannot trace',[WARN]:'Money given or lent to people. Any amount here is a warning','Other expense':'One-off costs that fit nowhere else','To review':'Not sorted yet','SIP and mutual funds':'Monthly SIPs and lump sums','Stocks':'Money sent to your broker, less withdrawals','PPF, EPF and NPS':'Retirement savings','Fixed deposits':'FDs and RDs','Gold and other':'Gold, bonds and anything else'};
+const CATS={'Salary':'Income','Investment income':'Income','Other income':'Income'};for(const c of Object.keys(INFO).slice(3,21))CATS[c]='Expense';for(const c of Object.keys(INFO).slice(22))CATS[c]='Investment';CATS['Card bill payment']=CATS['Own transfer']='Transfer';
+const RENAMED={'Mutual funds and SIP':'SIP and mutual funds','Entertainment':'Entertainment and subscriptions','Subscriptions':'Entertainment and subscriptions'};
+const REVIEW='To review';
+const RULES={'Groceries':'instamart,country delight,milk,vegetable,kirana,blinkit,zepto,bigbasket,dmart,avenue supermarts,jiomart,grofers,more retail,reliance fresh,ratnadeep','Eating out':'swiggy,zomato,dominos,mcdonald,starbucks,kfc,pizza,eatclub,restaurant,cafe,foodline,bakery,biryani,tiffin','Transport':'uber,ola,olacabs,rapido,namma yatri,bmtc,bmrc,metro rail,fastag,petrol,hpcl,bpcl,iocl,indian oil,parking','Bills and utilities':'jio,airtel,vodafone,bescom,electricity,act fibernet,actcorp,bsnl,tata power,gas agency,recharge','Shopping':'amazon,amzn,flipkart,myntra,ajio,meesho,nykaa,reliance digital,croma,decathlon,shopping mall,westside,zudio','Health':'apollo,gym,fitness,cultfit,pharmeasy,1mg,practo,medplus,pharmacy,hospital,clinic,diagnostic,cult.fit','Entertainment and subscriptions':'bookmyshow,book my show,pvr,inox,hotstar,sonyliv,netflix,spotify,apple.com,google play,youtube','Learning':'anthropic,claude.ai,openai,chatgpt,udemy,coursera,skillshare','Insurance':'insurance,policybazaar,hdfc life,lic of india,licindia,star health,acko,prudential life','Donations':'annadan,donation,devasthanam,iskcon,akshaya patra','Travel':'irctc,makemytrip,redbus,goibibo,indigo,interglobe,air india,akasa,cleartrip,karnataka state,ksrtc,apsrtc,tsrtc,hotel,oyo','Stocks':'zerodha,groww,upstox,fyers,5paisa,dhan,angel one,icici securities,hdfc securities,kotak securities,nextbillion','SIP and mutual funds':'iccl,kuvera,camspay,indian clearing,nse clearing,nsccl,bse star,mutual fund,mutualfund','PPF, EPF and NPS':'ppf,nps,epfo','Card bill payment':'cred,cred.club,dreamplug,credit card,card bill,csbpay,edge csb','Loans and EMIs':'bajaj finance,bajaj finserv,emi,loan'};
+const RULELIST=Object.entries(RULES).flatMap(([c,l])=>l.split(',').map(w=>[w,c]));
+const MON='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+const DATE='(?:\\d{1,2}[-\\/. ]\\d{1,2}[-\\/. ]\\d{2,4}|\\d{1,2}[-\\/ ]?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-\\/, \']*\\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \\d{1,2},? \\d{4}|\\d{4}-\\d{2}-\\d{2})';
+const CUR='(?:[₹`]|rs\\.?|inr)';
+const AMT=new RegExp('(?:'+CUR+')?\\s*([+-]?)\\s*(?:'+CUR+')?\\s*(\\d[\\d,]*\\.\\d{2})(?!\\d)\\s*(cr\\b|dr\\b|[cd]\\b|\\+|-(?=\\s|$))?\\.?','gi');
+const START=/^(?:UPI|VIN|VSI|VPS|IIN|MIN|MPS|NEFT|RTGS|IMPS|MMT|BIL|INF|INFT|ACH|NACH|ECS|ATM|NFS|CMS|CLG|CHQ|TRF|IPS|EBA|ONL|TOP|LPY|SI|POS|PUR|DCARDFEE|DC|WDL|DEP|BULK|DEBIT|CREDIT|BPAY|PAVC|CCWD|CASH|CAM|REV|GIB|SGB|SMSChgs|N\/|PAC|INT|DTAX|IDTX|TDS)\b[\/ :.\-]|^[X\d]{3,}:Int|^(?:Int\.|Interest|To |By |Transfer|Salary|Closing|Opening|Cash|Charges|SMS)/i;
+
+function readDate(s){let d,m,y,r;
+ if(r=s.match(/^(\d{4})-(\d\d)-(\d\d)/)){y=+r[1];m=+r[2];d=+r[3]}
+ else if(r=s.match(/^(\d{1,2})[-\/ ]?([a-z]{3})[a-z]*[-\/, ']*(\d{4}|\d{2})/i)){d=+r[1];m=MON.indexOf(r[2].toLowerCase())+1;y=+r[3]}
+ else if(r=s.match(/^([a-z]{3})[a-z]* (\d{1,2}),? (\d{4})/i)){m=MON.indexOf(r[1].toLowerCase())+1;d=+r[2];y=+r[3]}
+ else if(r=s.match(/^(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{4}|\d{2})/)){d=+r[1];m=+r[2];y=+r[3]}
+ else return null;
+ if(y<100)y+=2000;if(!(m>=1&&m<=12&&d>=1&&d<=31&&y>2000&&y<2100))return null;
+ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
+
+// items: [{s,x,y,w,h}] with y measured from the top of the page
+function toLines(items){const a=items.filter(i=>i.s.trim()).sort((p,q)=>p.y-q.y||p.x-q.x),out=[];
+ for(const i of a){const l=out[out.length-1];if(l&&Math.abs(l.y-i.y)<=2.6)l.i.push(i);else out.push({y:i.y,i:[i]})}
+ for(const l of out){l.i.sort((p,q)=>p.x-q.x);let t='',e=null;l.pos=[];
+  for(const i of l.i){if(e!==null&&i.x-e>.6&&!/\s$/.test(t))t+=' ';l.pos.push([t.length,i]);t+=i.s.replace(/\s+/g,' ');e=i.x+i.w}
+  l.t=t.trimEnd()}
+ return out}
+function xAt(l,k){let r=l.pos[0];for(const p of l.pos)if(p[0]<=k)r=p;const f=r[1].s.length?(k-r[0])/r[1].s.length:0;return r[1].x+r[1].w*Math.min(1,Math.max(0,f))}
+function tail(t){AMT.lastIndex=0;const all=[];let m;while(m=AMT.exec(t)){if(!m[0].trim()){AMT.lastIndex++;continue}all.push({a:m.index,b:m.index+m[0].length,v:+m[2].replace(/,/g,''),sign:m[1]||'',mark:(m[3]||'').toUpperCase(),k:m.index+m[0].indexOf(m[2])+m[2].length})}
+ const out=[];let end=t.length;for(let i=all.length-1;i>=0;i--){if(t.slice(all[i].b,end).replace(/[\s|\-]/g,'')!=='')break;out.unshift(all[i]);end=all[i].a}return out}
+
+function bankName(t,card){const n=/jupiter|csb bank/i.test(t)&&/csb/i.test(t)?'Jupiter CSB':/idfc first/i.test(t)?'IDFC FIRST':/axis bank/i.test(t)&&card?'Axis':/icici bank/i.test(t)?'ICICI':/hdfc bank/i.test(t)?'HDFC':/axis bank/i.test(t)?'Axis':/state bank of india|sbi card|\bsbi\b/i.test(t)?'SBI':/kotak/i.test(t)?'Kotak':/federal bank/i.test(t)?'Federal':/indusind/i.test(t)?'IndusInd':'Other';return n+(card?' card':' account')}
+
+function parse(pages){
+ const P=pages.map(toLines),head=P.slice(0,2).flat().map(l=>l.t).join('\n'),full=P.flat().map(l=>l.t).join('\n');
+ let hdr=null;const isHead=l=>/\bbalance\b/i.test(l.t)&&/particulars|narration|description|remarks|details|transaction/i.test(l.t)&&/deposit|withdraw|debit|credit/i.test(l.t);
+ const bank=P.flat().some(isHead)&&!/minimum amount due/i.test(full);
+ const start=new RegExp('^(?:\\d{1,4}\\s+)?('+DATE+')(?:\\s*[,|]?\\s*\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:am|pm)?)?\\s*','i'),two=new RegExp('^'+DATE+'\\s*','i');
+ const raw=[],missed=[];let opening=null,order=0;
+ const col=(l,re)=>{const m=l.t.match(re);return m?(xAt(l,m.index)+xAt(l,m.index+m[0].length))/2:null};
+ for(const L of P){const anchors=[],text=[];let on=!bank||!!hdr,h=null;
+  for(const l of L){
+   if(bank&&isHead(l)){const m=l.t.match(/particulars|narration|description|remarks|details/i);hdr=h={px:m?xAt(l,m.index):0,dep:col(l,/deposits?|credits?/i),wd:col(l,/withdrawals?|debits?/i)};on=true;continue}
+   if(!on)continue;
+   const am=tail(l.t),dm=l.t.match(start);let used=false;
+   if(dm&&am.length&&!new RegExp('^\\s*(?:-|to|–)\\s*'+DATE,'i').test(l.t.slice(dm[0].length))){
+    const date=readDate(dm[1]);
+    if(date){let rest=l.t.slice(dm[0].length,am[0].a).trim().replace(two,'').trim(),from=dm[0].length;
+     const real=am.filter(a=>a.v);
+     if(bank&&/^(?:b\/f|c\/f|opening balance|brought forward)/i.test(rest)||bank&&am.length===1){if(/b\/f|opening|brought/i.test(rest)||opening===null&&!raw.length&&!anchors.length){anchors.push({y:l.y,bf:am[am.length-1].v*(am[am.length-1].mark[0]==='D'?-1:1)});used=true}}
+     else if(real.length||am.length){anchors.push({y:l.y,date,am:am.map(a=>({...a,x:xAt(l,a.k)})),rest,l});used=true}}}
+   if(!used){if(am.length&&new RegExp(DATE,'i').test(l.t)&&!/due|limit|statement|period|total/i.test(l.t))missed.push(l.t);
+    if(!am.length&&!/^(?:page\b|total\b|legends?\b|sincerely|date\b)/i.test(l.t))text.push(l)}}
+  const rows=anchors.filter(a=>a.date);if(!rows.length){for(const a of anchors)raw.push(a);continue}
+  if(bank){// narration can start above its date line, so rebuild it block by block
+   const px=(h||hdr).px-6,ax=Math.min(...rows.map(r=>r.l.pos.find(p=>p[0]>=r.am[0].a)?.[1].x??1e9)),lo=(h?L.find(isHead).y:0),hi=rows[rows.length-1].y+34;
+   const seg=[];for(const l of [...text.filter(l=>l.y>lo&&l.y<hi),...rows.map(r=>r.l)].sort((p,q)=>p.y-q.y)){const it=l.i.filter(i=>i.x>=px&&i.x<ax-2&&!new RegExp('^'+DATE+'$','i').test(i.s.trim()));const s=it.map(i=>i.s.trim()).join(' ').trim();if(s)seg.push({y:l.y,s})}
+   const bl=[];for(const s of seg){if(!bl.length||START.test(s.s))bl.push([s]);else bl[bl.length-1].push(s)}
+   if(bl.length===rows.length&&bl.every((b,i)=>Math.abs(b[0].y-rows[i].y)<60))bl.forEach((b,i)=>rows[i].d=b.map(s=>s.s).join(''));
+   else{// some narration has an unknown prefix: see whether text starts level with its date or above it
+    let top=0;for(const b of bl){const in_=rows.filter(r=>r.y>b[0].y-4&&r.y<b[b.length-1].y+4);if(b.length>1&&in_.length===1)top+=Math.abs(in_[0].y-b[0].y)<3?1:-1}
+    rows.forEach(r=>r.d='');for(const s of seg){let b=rows[0];for(const r of rows)if(top>0?r.y<=s.y+3:Math.abs(r.y-s.y)<Math.abs(b.y-s.y)-.01)b=r;b.d+=s.s}}
+   for(const r of rows){r.mode=r.l.i.filter(i=>i.x<px&&!new RegExp('^(?:\\d{1,4}|'+DATE+')$','i').test(i.s.trim())).map(i=>i.s.trim()).join(' ');r.d=(r.d||r.rest||r.mode).replace(/^[-\s]+/,'')}
+  }else for(const r of rows){r.d=r.rest;if(r.d.replace(/[\W\d]/g,'').length<2){const n=text.filter(l=>Math.abs(l.y-r.y)<15).sort((p,q)=>Math.abs(p.y-r.y)-Math.abs(q.y-r.y))[0];if(n)r.d=n.t}}
+  for(const a of anchors){raw.push(a)}
+ }
+ let tx=[],check;
+ if(bank){const rows=raw.filter(a=>a.date);for(const r of rows){const b=r.am[r.am.length-1];r.bal=b.v*(b.mark[0]==='D'||b.sign==='-'?-1:1);r.opts=r.am.slice(0,-1).filter(a=>a.v)}
+  const near=(a,b)=>Math.abs(a-b)<.011;
+  const run=back=>{let prev=null,bad=0,out=[];const seq=raw.slice();if(back)seq.reverse();
+   for(const r of seq){if(!r.date){prev=r.bf;if(opening===null&&!back)opening=r.bf;continue}
+    let o=null,dir=null;if(prev!==null){const d=r.bal-prev;o=r.opts.find(a=>near(Math.abs(d),a.v));if(o)dir=d>0?'In':'Out'}
+    let good=!!o;if(!o){o=r.opts[0];if(o){dir=hdr.dep!==null&&hdr.wd!==null?(Math.abs(o.x-hdr.dep)<Math.abs(o.x-hdr.wd)?'In':'Out'):'Out'}if(prev!==null)bad++}
+    prev=r.bal;if(o)out.push({date:r.date,text:r.d,mode:r.mode,dir,amount:o.v,good,first:!good})}
+   return{bad,out:back?out.reverse():out,end:prev}};
+  const f=run(false),b=run(true),u=b.bad<f.bad?b:f;tx=u.out;
+  const last=rows.length?(u===b?rows[0].bal:rows[rows.length-1].bal):null;
+  const op=u===b?null:opening;check={kind:'account',bad:u.bad,opening:op,closing:last,count:tx.length}
+ }else{for(const r of raw.filter(a=>a.date)){const o=r.am[r.am.length-1];if(!o.v)continue;const cr=o.mark[0]==='C'||o.mark==='+'||o.sign==='+'||o.sign==='-'||o.mark==='-'||/\bcr(?:edit)?$/i.test(r.d)||/payment (?:received|recieved)|repayment|thank you|bbps payment|refund|reversal|cashback credit/i.test(r.d);
+   tx.push({date:r.date,text:r.d.replace(/\s+\d+$/,''),dir:cr?'In':'Out',amount:o.v,good:true})}
+  const sum=d=>tx.filter(t=>t.dir===d).reduce((s,t)=>s+t.amount,0);check={kind:'card',count:tx.length,spent:sum('Out'),paid:sum('In')}}
+ const account=bankName(head+'\n'+full.slice(0,4000),!bank);
+ for(const t of tx){t.account=account;t.card=!bank}
+ return{tx,check,account,missed}}
+
+function payee(t){let s=(t.text||'').replace(/\s+/g,' ').trim().replace(/^(?:WDL|DEP|TO|BY) (?:TFR|TRANSFER)[ -]*/i,'');const sb=s.match(/^UPI\/(?:DR|CR)\/\s*\d+\/([^\/]+)(.*)/i);if(sb)return{name:sb[1].trim(),match:sb[1]+' '+sb[2]};let p=s.split('/').map(x=>x.trim());const k=p[0].toUpperCase();
+ if(k==='UPI'&&p.length>2){const v=p.find(x=>/@/.test(x)),nm=/^\d{6,}$/.test(p[1])?'':p[1];
+  let n=nm||(v?v.split('@')[0]:p[3]||p[2]);if(!nm&&v&&/^(?:q?\d{6,}|paytmqr|bharatpe|gpay-?\d|vyapar|mlrcf|\d+)/i.test(n)&&p[2]&&!/^(?:upi|na|payment.*|pay|sent.*|oid.*|\d+)$/i.test(p[2]))n=p[2];
+  return{name:n||s.slice(0,40),match:[nm,v||'',nm?'':p[3]||''].join(' ')}}
+ if(/^(?:VIN|VSI|VPS|IIN|MIN|MPS|POS|PUR)$/.test(k)&&p[1])return{name:p[1],match:p[1]};
+ if(/^(?:NFS|ATM|CAM|CCWD)\b/.test(k))return{name:'Cash withdrawal',match:s};
+ if(/\bInt\.? ?(?:Pd|paid)/i.test(s))return{name:'Interest',match:s};
+ if(k==='MMT'||k==='IMPS'){const n=p[4]||p[3]||p[2]||s;return{name:n,match:p.slice(3).join(' ')}}
+ if(/^(?:BIL|INF|ACH|NACH|ECS|CMS|INFT|LPY|TOP|ONL)$/.test(k)&&p.length>1){const n=p.slice(1).find(x=>/[a-z]{3}/i.test(x)&&!/^(?:inft|onl|bpay|neft|na)$/i.test(x));return{name:n||s.slice(0,40),match:s}}
+ if(/^NEFT|^RTGS/i.test(s)){const q=s.split('-').map(x=>x.trim());const n=q.slice(1).find(x=>/[a-z]{3}/i.test(x)&&!/^[A-Z]{4}\w*\d{5,}/.test(x));return{name:n||s.slice(0,40),match:s}}
+ return{name:s.slice(0,60)||t.mode||'No description',match:s}}
+function hit(text,w){text=text.toLowerCase();if(w.length>=5&&!/^(?:hotel|metro)$/.test(w))return text.includes(w)||text.replace(/[ .]/g,'').includes(w.replace(/[ .]/g,''));return new RegExp('(?:^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:$|[^a-z0-9])').test(text)}
+function sort(t,learned){const {name,match}=payee(t);t.name=name;t.person=t.dir==='Out'&&/(?:^|[\/\s])(?:91)?[6-9]\d{9}(?:-\d)?@/.test(t.text);const key=name.toLowerCase();let c=learned&&learned[key];const s=t.text;
+ if(!c||!CATS[c]){c=REVIEW;
+  if(t.card&&t.dir==='In'&&/payment|repay|thank you|bbps|upi|neft|imps/i.test(s)&&!/refund|reversal/i.test(s))c='Card bill payment';
+  else if(t.dir==='In'&&/salary|\bsal\b/i.test(s))c='Salary';
+  else if(t.dir==='In'&&/\bint\.? ?(?:pd|paid|on)\b|interest|dividend|\bdiv\b/i.test(s))c='Investment income';
+  else if(t.dir==='Out'&&/^(?:ATM|NFS|CAM|CCWD)\b|cash (?:wdl|withdrawal)|\bcash wdl\b/i.test(s))c='Cash withdrawn';
+  else if(t.dir==='Out'&&/dcardfee|smschgs|sms chgs|\bcharges?\b|\bfee\b|\bgst\b|igst|finance charge|late payment/i.test(s))c='Bank charges';
+  else{const r=RULELIST.filter(r=>hit(match,r[0])).sort((a,b)=>b[0].length-a[0].length)[0];if(r)c=r[1];else if(t.dir==='Out'&&/\bSIP\b|mutual fund/i.test(s))c='SIP and mutual funds';
+   if(t.card&&c==='Card bill payment')c=REVIEW}}
+ setCat(t,c);return t}
+function setCat(t,c){t.cat=c;t.type=CATS[c]||(t.dir==='In'&&!t.card?'Income':'Expense');const rev=t.type==='Income'?t.dir==='Out':t.type==='Transfer'?false:t.dir==='In';t.value=rev?-t.amount:t.amount}
+// Overlapping statements: keep a transaction as many times as the statement that has it most often
+function merge(sets){const best={};for(const set of sets){const c={};for(const t of set){const k=[t.account,t.date,t.dir,t.amount.toFixed(2),t.text.replace(/\W/g,'').toLowerCase()].join('|');(c[k]=c[k]||[]).push(t)}for(const k in c)if(!best[k]||c[k].length>best[k].length)best[k]=c[k]}return Object.values(best).flat().sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0)}
+const KEEP=/^(?:date|mode|particulars|narration|description|details|remarks|deposits?|withdrawals?|balance|debits?|credits?|amount|transactions?|merchant|type|cr|dr|upi|neft|imps|b\/f|bank|card|statement|payment|received|total|due|page|of|from|to|on|at|rs\.?|inr|₹|icici|csb|jupiter|idfc|first|axis|reward|points|category|time|ref|no\.?|number|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)$/i;
+function masked(pages){return pages.slice(0,3).map((p,n)=>'Page '+(n+1)+'\n'+toLines(p).slice(0,70).map(l=>l.i.map(i=>'['+Math.round(i.x)+'] '+i.s.trim().split(/\s+/).map(w=>KEEP.test(w)?w:w.replace(/\d/g,'9').replace(/[a-z]/gi,'x')).join(' ')).join(' ')).join('\n')).join('\n\n')}
+</script>
+
+<script>{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const CDN='https://cdnjs.cloudflare.com/ajax/libs/',nf=new Intl.NumberFormat('en-IN',{maximumFractionDigits:0}),n2=new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const rs=(v,f=nf)=>(v<0?'-₹':'₹')+f.format(Math.abs(v));
+let learned={};try{learned=JSON.parse(localStorage.getItem('shared-statement-reader-names')||'{}')}catch{}
+const keep=()=>{try{localStorage.setItem('shared-statement-reader-names',JSON.stringify(learned))}catch{}};
+const S=(date,text,dir,amount,card)=>({date,text,dir,amount,card:!!card,account:card?'Sample card':'Sample account',good:true});
+const PLAN={},SAMPLE={Salary:50000,Rent:15000,Groceries:4000,'Eating out':1000,'Entertainment and subscriptions':800,Shopping:2000,'SIP and mutual funds':5000};
+for(const k in learned)if(RENAMED[learned[k]])learned[k]=RENAMED[learned[k]];
+let budgets={...PLAN};try{if(localStorage.getItem('shared-statement-reader-plan')==='2027')budgets=JSON.parse(localStorage.getItem('shared-statement-reader-budgets'))||budgets}catch{}
+const keepB=()=>{try{localStorage.setItem('shared-statement-reader-budgets',JSON.stringify(budgets));localStorage.setItem('shared-statement-reader-plan','2027')}catch{}},B=()=>sample&&!Object.keys(budgets).length?SAMPLE:budgets;
+const ECATS=[...Object.keys(CATS).filter(c=>CATS[c]==='Expense'),REVIEW],monthsIn=l=>[...new Set(l.map(t=>t.date.slice(0,7)))].sort();
+const busiest=()=>{const c={};for(const t of tx)c[t.date.slice(0,7)]=(c[t.date.slice(0,7)]||0)+1;return Object.keys(c).sort((a,b)=>c[b]-c[a]||(a<b?1:-1))[0]||''};
+const spend=(l,c)=>l.filter(t=>t.type==='Expense'&&t.cat===c).reduce((s,t)=>s+t.value,0);
+const INCATS=Object.keys(CATS).filter(c=>CATS[c]==='Income'),ICATS=Object.keys(CATS).filter(c=>CATS[c]==='Investment'),invest=(l,c)=>l.filter(t=>t.type==='Investment'&&t.cat===c).reduce((s,t)=>s+t.value,0);
+const tstatus=(b,a)=>!b?'No target':a>=b-.5?'Target met':'Below target';
+const unset=c=>B()[c]===undefined&&c!==WARN;
+const status=(b,a,c)=>c===REVIEW?'Not sorted':unset(c)?'No budget':a>b+.5?'Over budget':a>b*.9&&a>0?'Close to limit':'Within budget';
+let sample=true,files=[],tx=[],undo=[],limit=100;
+tx=[S('2026-11-28','UPI/600000000001/UPI/blinkit@bank/Bank','Out',842,1),S('2026-11-25','VSI/BOOKMYSHOW/','Out',560),S('2026-11-20','UPI/600000000002/dinner/meera.k@bank/Bank','Out',450),S('2026-11-17','UPI/600000000005/help/9000000001@bank/Bank','Out',1500),S('2026-11-15','UPI/600000000003/UPI/swiggy@bank/Bank','Out',1380),S('2026-11-10','ACH/INDIAN CLEARING CORP/','Out',5000),S('2026-11-05','UPI/600000000004/bill/cred.club@bank/Bank','Out',6200),S('2026-11-03','VIN/AMAZON/','Out',2150),S('2026-11-01','NEFT-SAMPLE-SALARY NOV','In',50000)].map(t=>sort(t,{'9000000001':WARN}));
+const script=(u,g)=>new Promise((ok,no)=>{if(self[g])return ok(self[g]);const s=document.createElement('script');s.src=CDN+u;s.onload=()=>ok(self[g]);s.onerror=()=>no(Error('The reader could not load. Check your connection and try again.'));document.head.append(s)});
+const pick=()=>{const m=$('month').value;return tx.filter(t=>!m||t.date.startsWith(m))};
+
+const opts=c=>[['',[REVIEW]],['Spending',ECATS.filter(x=>x!==REVIEW)],['Income',INCATS],['Investments',ICATS],['Not in the budget',['Card bill payment','Own transfer']]].map(([g,l])=>{const o=l.map(x=>`<option${x===c?' selected':''}>${esc(x)}</option>`).join('');return g?`<optgroup label="${g}">${o}</optgroup>`:o}).join('');
+function draw(){
+ const ms=[...new Set(tx.map(t=>t.date.slice(0,7)))].sort().reverse(),cur=$('month').value;
+ $('month').innerHTML='<option value="">All months</option>'+ms.map(m=>`<option value="${m}">${new Date(m+'-01T00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'})}</option>`).join('');if(ms.includes(cur))$('month').value=cur;
+ const all=pick(),sum=k=>all.filter(t=>t.type===k).reduce((s,t)=>s+t.value,0),i=sum('Income'),o=sum('Expense'),v=sum('Investment');
+ $('fIn').textContent=rs(i);$('fOut').textContent=rs(o);$('fInv').textContent=rs(v);$('fLeft').textContent=rs(i-o-v);
+ const nm=Math.max(1,monthsIn(all).length),bd=B(),rows=ECATS.map(c=>{const a=spend(all,c),b=(bd[c]||0)*nm;return{c,a,b,over:c===REVIEW||unset(c)?0:a-b,st:status(b,a,c)}}).sort((x,y)=>Math.max(y.over,0)-Math.max(x.over,0)||y.a-x.a);
+ const max=Math.max(1,...rows.map(x=>Math.max(x.a,x.b))),id=c=>'b-'+c.toLowerCase().replace(/[^a-z]+/g,'-');
+ const row=x=>`<div class="bar${x.st==='Over budget'?' over':''}"><span>${esc(x.c)}<small>${esc(INFO[x.c]||'')}</small></span><div class="t"><i style="width:${Math.max(0,x.a/max*100)}%"></i>${x.b?`<u style="left:${Math.min(99.5,x.b/max*100)}%"></u>`:''}</div><b>${rs(x.a)}</b><input id="${id(x.c)}" data-c="${esc(x.c)}" type="text" inputmode="numeric" placeholder="Set budget" value="${x.c===REVIEW||unset(x.c)?'':nf.format(bd[x.c]||0)}" ${x.c===REVIEW?'hidden':''} aria-label="Monthly budget for ${esc(x.c)}"><em>${x.c===REVIEW?'Choose a category':unset(x.c)?'No budget':x.over>.5?'Over by '+rs(x.over):rs(x.b-x.a)+' left'}</em></div>`;
+ const hd='<div class="bar h"><span>Category</span><span class="t2"></span><span>Actual</span><span>Monthly budget</span><span>Result</span></div>',used=rows.filter(x=>x.a||x.b||x.c===WARN),none=rows.filter(x=>!x.a&&!x.b&&x.c!==WARN);
+ $('bars').innerHTML=hd+used.map(row).join('');$('bars2').innerHTML=none.map(row).join('');$('rest').hidden=!none.length;
+ const ov=rows.filter(x=>x.st==='Over budget'),tb=rows.reduce((s,x)=>s+x.b,0);
+ $('over').textContent=!tb&&!ov.length?'Set a budget to see where you are overspending.':ov.length?`Over budget in ${ov.length} ${ov.length>1?'categories':'category'}: ${ov.slice(0,3).map(x=>x.c+' by '+rs(x.over)).join(', ')}${ov.length>3?' and more':''}.`:'No category is over budget.';
+ $('bnote').textContent=(tb?`Total budget ${rs(tb)}, spent ${rs(o)}. `:'')+(nm>1?`The same budget is counted for each of the ${nm} months shown. A month that is only partly covered makes spending look low.`:'The white line marks the budget.');
+ // investments against target
+ const inc=(l,c)=>l.filter(t=>t.type==='Income'&&t.cat===c).reduce((s,t)=>s+t.value,0),iv=[...INCATS.map(c=>({c,a:inc(all,c),b:(bd[c]||0)*nm})),...ICATS.map(c=>({c,a:invest(all,c),b:(bd[c]||0)*nm}))],im=Math.max(1,...iv.map(x=>Math.max(x.a,x.b))),it=iv.slice(3).reduce((s,x)=>s+x.b,0);
+ $('ibars').innerHTML='<div class="bar h"><span>Income and investments</span><span class="t2"></span><span>Actual</span><span>Monthly budget</span><span>Result</span></div>'+iv.map(x=>`<div class="bar"><span>${esc(x.c)}<small>${esc(INFO[x.c])}</small></span><div class="t"><i style="width:${Math.max(0,x.a/im*100)}%"></i>${x.b?`<u style="left:${Math.min(99.5,x.b/im*100)}%"></u>`:''}</div><b>${rs(x.a)}</b><input id="${id(x.c)}" data-c="${esc(x.c)}" type="text" inputmode="numeric" value="${bd[x.c]?nf.format(bd[x.c]):''}" placeholder="0" aria-label="Monthly budget for ${esc(x.c)}"><em>${!x.b?(x.a?rs(x.a)+' more':'Not planned'):x.a>=x.b-.5?'On plan':rs(x.b-x.a)+' short'}</em></div>`).join('');
+ $('inote').textContent=!it?'Set a monthly budget for your investments to compare them.':v>=it-.5?`You invested ${rs(v)}, which meets your plan of ${rs(it)}.`:`You invested ${rs(v)}, ${rs(it-v)} short of your plan of ${rs(it)}.`;
+ // warning: money sent to others
+ const by={};for(const t of all)if(t.cat===WARN)by[t.name]=(by[t.name]||0)+t.value;const wl=Object.entries(by).sort((a,b)=>b[1]-a[1]),wt=wl.reduce((s,x)=>s+x[1],0);
+ const pl=[];$('warn').hidden=!wl.length;$('warn').className=wt>.5?'on':'';
+ $('warn').innerHTML=`<div>${wl.length?`<h2>${wt>.5?'Warning: you sent '+rs(wt)+' to others':'Money sent to others has been paid back'}</h2><p>${wl.slice(0,8).map(([n,x])=>esc(n)+' '+rs(x)).join(', ')}${wl.length>8?' and '+(wl.length-8)+' more':''}. The budget for this is zero unless you change it.</p>`:''}${pl.length?`<p>These unsorted payments went to phone-number UPI IDs, so they may be people. Mark any that are money sent to others:</p><p class="ppl">${pl.slice(0,8).map(([n,x])=>`<button data-n="${esc(n)}">${esc(n)} ${rs(x)}</button>`).join('')}</p>`:''}</div>`;
+ const q={};for(const t of tx)if(t.cat===REVIEW)(q[t.name]=q[t.name]||[]).push(t);const ql=Object.entries(q).map(([n,l])=>({n,l,s:l.reduce((s,t)=>s+t.amount,0)})).sort((a,b)=>b.s-a.s);
+ $('check').hidden=!ql.length;$('chead').textContent=`Choose a category for ${ql.length} ${ql.length>1?'names':'name'}`;
+ $('clist').innerHTML=ql.slice(0,10).map(x=>{const t=x.l[0];return`<div class="ck"><div><b>${esc(x.n)}</b><small>${x.l.length} payment${x.l.length>1?'s':''} ${t.dir==='In'?'received':'made'}, ${rs(x.s)} in total${t.person?'. Sent to a phone number, so probably a person':''}</small><small>${esc(t.text)}</small></div><select data-i="${tx.indexOf(t)}" aria-label="Category for ${esc(x.n)}">${opts(REVIEW)}</select></div>`}).join('')+(ql.length>10?`<p class="soft">${ql.length-10} more names will appear as you go.</p>`:'');
+ const rv=all.filter(t=>t.cat===REVIEW).length;$('note').textContent=sample?'Sample figures. Add a statement to replace them.':all.length+' transactions'+(rv?', '+rv+' not matched to your budget list. Choose their categories below.':'. All sorted.');
+ table()}
+function table(){const q=$('find').value.trim().toLowerCase(),w=$('show').value;
+ const l=pick().filter(t=>(!w||t.type===w||t.cat===w)&&(!q||(t.name+' '+t.text+' '+t.amount.toFixed(2)).toLowerCase().includes(q)));
+ $('rows').innerHTML=l.slice(0,limit).map(t=>`<tr><td class="d">${new Date(t.date+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'2-digit'})}</td><td>${esc(t.name)}<small>${esc(t.text===t.name?'':t.text)}</small></td><td>${esc(t.account)}</td><td><select data-i="${tx.indexOf(t)}" class="${t.cat===REVIEW?'rev':''}" aria-label="Category for ${esc(t.name)}">${opts(t.cat)}</select></td><td class="n">${t.dir==='In'?'+':''}${rs(t.amount,n2)}</td></tr>`).join('')||'<tr><td colspan="5">Nothing matches.</td></tr>';
+ $('more').hidden=l.length<=limit}
+for(const k of['bars','bars2','ibars'])$(k).onchange=e=>{const c=e.target.dataset.c;if(!c)return;const raw=e.target.value.replace(/[^\d.]/g,''),v=Math.round(+raw)||0;budgets={...budgets};if(raw==='')delete budgets[c];else budgets[c]=v;keepB();setTimeout(()=>{const f=document.activeElement&&document.activeElement.id;draw();if(f&&f.startsWith('b-')&&$(f)){$(f).focus();$(f).select()}})};
+$('avg').onclick=()=>{if(sample){$('bnote').textContent='Add a statement first, so there is an average to use.';return}const n=Math.max(1,monthsIn(tx).length);budgets={...budgets};for(const c of ECATS){const a=spend(tx,c)/n;if(budgets[c]===undefined&&c!==REVIEW&&c!==WARN&&a>0)budgets[c]=Math.ceil(a/100)*100}keepB();draw();$('bnote').textContent='Filled from your average month. Lower the ones you want to cut.'};
+$('rows').onchange=e=>{const t=tx[e.target.dataset.i];if(!t)return;const c=e.target.value,k=t.name.toLowerCase(),same=tx.filter(x=>x.name.toLowerCase()===k);
+ undo.push({k,old:learned[k],was:same.map(x=>[x,x.cat])});$('undo').disabled=false;for(const x of same)setCat(x,c);if(!sample){if(c===REVIEW)delete learned[k];else learned[k]=c;keep()}
+ $('msg').textContent=same.length>1?`Changed ${same.length} payments with the name ${t.name}.`:'';draw()};
+$('clist').onchange=e=>$('rows').onchange(e);
+$('undo').onclick=()=>{const u=undo.pop();if(!u)return;for(const[x,c]of u.was)setCat(x,c);if(u.old)learned[u.k]=u.old;else delete learned[u.k];if(!sample)keep();$('undo').disabled=!undo.length;$('msg').textContent='Undone.';draw()};
+$('month').onchange=draw;$('show').onchange=$('find').oninput=()=>{limit=100;table()};$('more').onclick=()=>{limit+=200;table()};
+
+function drawFiles(){const typed=[...$('files').querySelectorAll('input')].map(i=>[i.id,i.value]),foc=document.activeElement&&document.activeElement.id;$('files').innerHTML=files.map((f,i)=>{let b='';
+  if(f.state==='password')b=`<form data-i="${i}"><input type="password" id="pw${i}" autocomplete="off" placeholder="Statement password" aria-label="Password for ${esc(f.name)}"><button class="main">Open</button></form><p class="soft" style="margin:8px 0 0">${f.wrong?'<span class="bad">That password did not work. </span>':''}${hint(f.name)} The page tries it on your other files too.</p>`;
+  else if(f.state==='done'){const c=f.r.check;b=!c.count?'<span class="bad">No transactions found. This layout is new to the page.</span>':c.kind==='card'?`<span class="ok">${c.count} transactions.</span> Purchases ${rs(c.spent,n2)}, payments and refunds ${rs(c.paid,n2)}. Compare these with the totals on your statement.`:c.bad?`<span class="bad">${c.count} transactions, but ${c.bad} do not match the running balance.</span> Check those against the PDF.`:`<span class="ok">${c.count} transactions, and every one matches the running balance.</span>${c.opening!==null?` Opening ${rs(c.opening,n2)}, closing`:' Closing'} ${rs(c.closing,n2)}.`;
+   if(f.r.missed.length)b+=`<p class="bad" style="margin:6px 0 0">${f.r.missed.length} line${f.r.missed.length>1?'s':''} with a date and amount could not be read.</p><details><summary>Show them</summary><pre>${esc(f.r.missed.slice(0,40).join('\n'))}</pre></details>`;
+   if(!c.count||c.bad||f.r.missed.length||c.kind==='card')b+=`<p style="margin:8px 0 0"><button data-mask="${i}">Copy layout</button> <span class="soft">If it read wrongly, paste this into a GitHub issue. Names become x and digits become 9.</span></p>`}
+  else b=`<span class="${f.state==='error'?'bad':'soft'}">${esc(f.msg)}</span>`;
+  return`<div class="file"><b>${esc(f.name)}</b>${f.r?' · '+esc(f.r.account):''}<div>${b}</div></div>`}).join('');for(const[i,v]of typed)if($(i)&&!files[i.slice(2)].wrong)$(i).value=v;if(/^pw/.test(foc)&&$(foc))$(foc).focus()}
+let store=[];try{store=JSON.parse(localStorage.getItem('shared-statement-reader-tx')||'[]')}catch{}
+const slim=t=>({date:t.date,text:t.text,mode:t.mode,dir:t.dir,amount:t.amount,account:t.account,card:t.card});
+function saved(){const by={};for(const t of store)(by[t.account]=by[t.account]||new Set).add(t.date.slice(0,7));const nm=m=>new Date(m+'-01T00:00').toLocaleDateString('en-IN',{month:'short',year:'2-digit'});$('saved').hidden=!store.length;$('sinfo').textContent=store.length?'Actuals saved: '+Object.entries(by).map(([a,m])=>a+' ('+[...m].sort().map(nm).join(', ')+')').join('. ')+'.':''}
+function rebuild(){const done=files.filter(f=>f.state==='done'&&f.r.tx.length);if(!done.length&&!store.length)return;store=merge([store,...done.map(f=>f.r.tx)]).map(slim);let ok=true;try{localStorage.setItem('shared-statement-reader-tx',JSON.stringify(store))}catch{ok=false}
+ sample=false;undo=[];$('undo').disabled=true;tx=store.map(t=>sort({...t},learned));$('msg').textContent=ok?'':'This browser would not save the transactions, so download the Excel before closing.';saved();draw();$('month').value=done.length?monthsIn(tx).includes($('month').value)?$('month').value:busiest():busiest();draw()}
+$('clear').onclick=e=>{const b=e.target;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Press again to delete them all';setTimeout(()=>{b.dataset.sure='';b.textContent='Delete saved transactions'},5000);return}try{localStorage.removeItem('shared-statement-reader-tx')}catch{}location.reload()};
+const hints=[[/icici/i,'ICICI: first 4 letters of your name in small letters, then birth day and month, like tany0709.'],[/jupiter|csb/i,'Jupiter: first 4 letters of your name in capitals, then birth day and month, like RADH1102.'],[/idfc/i,'IDFC: your birth day and month, like 0709.'],[/sbi account/i,'SBI account: last 5 digits of your mobile number, then birth date as DDMMYY.'],[/sbi card/i,'SBI card: the password rule is in the statement email.']];
+const hint=n=>(hints.filter(h=>h[0].test(n)).map(h=>h[1])[0]||hints.slice(0,4).map(h=>h[1]).join(' '));
+const known=[];let trying=false;
+async function retry(){if(trying)return;trying=true;for(const f of files)if(f.state==='password')await open(f);trying=false}
+async function open(f,password){if(password===undefined&&f.file){for(const p of known){if(!f.tried)f.tried=new Set;if(f.tried.has(p))continue;f.tried.add(p);await read(f,p,true);if(f.state!=='password')return}}await read(f,password);if(password&&f.state==='done'&&!known.includes(password)){known.push(password);await retry()}}
+async function read(f,password,quiet){f.state='busy';f.msg='Reading…';drawFiles();try{
+  const lib=await script('pdf.js/3.11.174/pdf.min.js','pdfjsLib');lib.GlobalWorkerOptions.workerSrc=CDN+'pdf.js/3.11.174/pdf.worker.min.js';
+  const doc=await lib.getDocument({data:new Uint8Array(await f.file.arrayBuffer()),password,isEvalSupported:false}).promise,pages=[];
+  for(let n=1;n<=doc.numPages;n++){f.msg=`Reading page ${n} of ${doc.numPages}…`;drawFiles();const p=await doc.getPage(n),h=p.getViewport({scale:1}),c=await p.getTextContent();pages.push(c.items.filter(i=>i.str).map(i=>{const m=lib.Util.transform(h.transform,i.transform);return{s:i.str,x:m[4],y:m[5],w:i.width,h:i.height}}))}
+  await doc.destroy();
+  if(!pages.flat().some(i=>i.s.trim())){f.state='error';f.msg='This PDF is a scanned picture, so there is no text to read. Download the original statement from your bank.'}
+  else{f.pages=pages;f.r=parse(pages);f.state='done'}
+ }catch(e){if(e&&e.name==='PasswordException'){f.state='password';f.wrong=!!password&&!quiet}else{f.state='error';f.msg=e&&e.name==='InvalidPDFException'?'This is not a PDF the page can open.':'Could not read this file. '+(e&&e.message||'')}}
+ drawFiles();rebuild()}
+async function add(list){const all=[];for(const x of list){if(!/\.zip$/i.test(x.name)){all.push(x);continue}
+  try{const Z=await script('jszip/3.10.1/jszip.min.js','JSZip'),z=await Z.loadAsync(await x.arrayBuffer());for(const e of Object.values(z.files))if(!e.dir&&/\.pdf$/i.test(e.name)&&!/^__MACOSX|\/\._/.test(e.name))all.push(new File([await e.async('blob')],e.name.split('/').pop()))}catch(e){files.push({name:x.name,state:'error',msg:'Could not open this zip.'});drawFiles()}}
+ for(const file of all){const f={file,name:file.name,state:'busy',msg:'Waiting…'};files.push(f);await open(f)}}
+$('files').onsubmit=e=>{e.preventDefault();const f=files[e.target.dataset.i],v=e.target.querySelector('input').value;if(v)open(f,v)};
+$('files').onclick=async e=>{const i=e.target.dataset.mask;if(i===undefined)return;try{await navigator.clipboard.writeText(masked(files[i].pages||[]));e.target.textContent='Copied'}catch{e.target.textContent='Copy was blocked'}};
+$('pick').onclick=()=>$('file').click();$('file').onchange=e=>{const l=[...e.target.files];e.target.value='';add(l)};
+for(const n of['dragover','dragleave','drop'])addEventListener(n,e=>{e.preventDefault();$('drop').classList.toggle('over',n==='dragover');if(n==='drop')add([...e.dataTransfer.files])});
+
+// Native Excel charts: the library writes the cells, then the chart files are added to the workbook
+const xe=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+function chartXml({title,dir,cats,series,stacked,fmt='"₹"#,##0'}){
+ const ref=(k,f,v,num,nf)=>`<c:${k}><c:${num?'num':'str'}Ref><c:f>${xe(f)}</c:f><c:${num?'num':'str'}Cache>${num?`<c:formatCode>${xe(nf||'General')}</c:formatCode>`:''}<c:ptCount val="${v.length}"/>${v.map((x,i)=>`<c:pt idx="${i}"><c:v>${xe(x)}</c:v></c:pt>`).join('')}</c:${num?'num':'str'}Cache></c:${num?'num':'str'}Ref></c:${k}>`;
+ const txt=(sz,b)=>`<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}" b="${b?1:0}"><a:solidFill><a:srgbClr val="404040"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="en-IN"/></a:p></c:txPr>`,bar=dir==='bar';
+ return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400" b="1"/></a:pPr><a:r><a:rPr lang="en-IN" sz="1400" b="1"/><a:t>${xe(title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="${dir}"/><c:grouping val="${stacked?'stacked':'clustered'}"/><c:varyColors val="0"/>${series.map((s,i)=>`<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${ref('tx',s.nameRef,[s.name])}<c:spPr><a:solidFill><a:srgbClr val="${s.color}"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/>${ref('cat',cats.ref,cats.v,cats.date,cats.date&&'mmm yyyy')}${ref('val',s.ref,s.v,true,fmt)}</c:ser>`).join('')}<c:gapWidth val="${stacked?60:70}"/>${stacked?'<c:overlap val="100"/>':''}<c:axId val="111"/><c:axId val="112"/></c:barChart><c:catAx><c:axId val="111"/><c:scaling><c:orientation val="${bar?'maxMin':'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${bar?'l':'b'}"/><c:numFmt formatCode="${cats.date?'mmm yyyy':'General'}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>${txt(900)}<c:crossAx val="112"/><c:crosses val="autoZero"/><c:auto val="0"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:tickLblSkip val="1"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="112"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${bar?'b':'l'}"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="${xe(fmt)}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${txt(900)}<c:crossAx val="111"/><c:crosses val="${bar?'max':'autoZero'}"/></c:valAx></c:plotArea><c:legend><c:legendPos val="t"/><c:overlay val="0"/>${txt(1000)}</c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`}
+async function addCharts(buf,charts,no){const Z=await script('jszip/3.10.1/jszip.min.js','JSZip'),z=await Z.loadAsync(buf),R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',P='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',RX='http://schemas.openxmlformats.org/package/2006/relationships',E=9525;
+ charts.forEach((c,i)=>z.file(`xl/charts/chart${i+1}.xml`,chartXml(c)));
+ z.file('xl/drawings/drawing1.xml',`${P}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${charts.map((c,i)=>`<xdr:oneCellAnchor><xdr:from><xdr:col>${c.at[0]}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.at[1]}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${c.size[0]*E}" cy="${c.size[1]*E}"/><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i+2}" name="${xe(c.title)}" descr="${xe(c.title)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${R}" r:id="rId${i+1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`).join('')}</xdr:wsDr>`);
+ z.file('xl/drawings/_rels/drawing1.xml.rels',`${P}<Relationships xmlns="${RX}">${charts.map((c,i)=>`<Relationship Id="rId${i+1}" Type="${R}/chart" Target="../charts/chart${i+1}.xml"/>`).join('')}</Relationships>`);
+ z.file('xl/worksheets/_rels/sheet'+no+'.xml.rels',`${P}<Relationships xmlns="${RX}"><Relationship Id="rId1" Type="${R}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`);
+ let x=await z.file('xl/worksheets/sheet'+no+'.xml').async('string');x=x.replace('</worksheet>','<drawing r:id="rId1"/></worksheet>');if(!/xmlns:r=/.test(x.slice(0,900)))x=x.replace('<worksheet ',`<worksheet xmlns:r="${R}" `);z.file('xl/worksheets/sheet'+no+'.xml',x);
+ let t=await z.file('[Content_Types].xml').async('string');t=t.replace('</Types>',`<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>${charts.map((c,i)=>`<Override PartName="/xl/charts/chart${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`).join('')}</Types>`);z.file('[Content_Types].xml',t);
+ return z.generateAsync({type:'arraybuffer',compression:'DEFLATE'})}
+
+async function workbook(){const X=await script('exceljs/4.4.0/exceljs.min.js','ExcelJS'),wb=new X.Workbook(),F='"₹"#,##0;[Red]-"₹"#,##0;"-"',F2='"₹"#,##0.00;[Red]-"₹"#,##0.00',bd=B();wb.calcProperties.fullCalcOnLoad=true;
+ const fill=c=>({type:'pattern',pattern:'solid',fgColor:{argb:'FF'+c}}),day=s=>new Date(s+'T00:00:00Z'),serial=s=>Date.parse(s+'T00:00:00Z')/864e5+25569,f=(c,formula,result,fmt)=>{c.value={formula,result};if(fmt)c.numFmt=fmt;return c},grey={argb:'FF595959'},blue={argb:'FF0000FF'};
+ const hd=(ws,r,a,b,al)=>{for(let c=a;c<=b;c++){const x=ws.getCell(r,c);x.font={bold:true};x.fill=fill('DDEBF7');if(al)x.alignment={horizontal:al}}};
+ const nx=x=>{const[y,q]=x.split('-').map(Number);return(q===12?y+1:y)+'-'+String(q%12+1).padStart(2,'0')};
+ const have=monthsIn(tx),months=[];for(let x=have[0];months.length<12||x<=have[have.length-1];x=nx(x))months.push(x);const M=months.length,sel=$('month').value||'',list=[...tx].reverse(),loaded=months.map(x=>have.includes(x)?1:0),nL=have.length,nV=sel?1:nL;
+ const b=wb.addWorksheet('Budget',{views:[{showGridLines:false,state:'frozen',ySplit:4}]}),t=wb.addWorksheet('Transactions',{views:[{state:'frozen',ySplit:1}]}),v=wb.addWorksheet('Variance analysis',{views:[{showGridLines:false,state:'frozen',xSplit:1,ySplit:6}]}),d=wb.addWorksheet('Charts',{views:[{showGridLines:false}]}),l=wb.addWorksheet('Lists',{state:'hidden'});
+ const VA="'Variance analysis'!",last=list.length+301,R=q=>`Transactions!$${q}$2:$${q}$${last}`,LT=n=>v.getColumn(n).letter;
+ // Budget: one amount for every month
+ b.getCell('A1').value='Monthly budget';b.getCell('A1').font={size:16,bold:true};b.getCell('A2').value='The same budget applies to every month. Change a blue amount and every sheet and chart follows.';b.getCell('A2').font={color:grey};
+ ['Category','What goes in it','Budget for each month','Year total'].forEach((x,i)=>b.getCell(4,i+1).value=x);hd(b,4,1,4);b.getCell('C4').alignment=b.getCell('D4').alignment={horizontal:'right'};
+ const cell={},SEC=[['Income',INCATS],['Spending',ECATS.filter(c=>c!==REVIEW)],['Investments',ICATS]],bt={};let r=5;
+ for(const[n,cs]of SEC){b.getCell(r,1).value=n;for(let c=1;c<=4;c++){b.getCell(r,c).fill=fill('F2F2F2');b.getCell(r,c).font={bold:true}}r++;const a=r;for(const c of cs){cell[c]=r;b.getCell(r,1).value=c;b.getCell(r,2).value=INFO[c]||'';b.getCell(r,2).font={color:grey};const x=b.getCell(r,3);x.value=unset(c)?null:bd[c]||0;x.font={color:blue};x.fill=fill('FFF9E5');x.numFmt=F;f(b.getCell(r,4),`C${r}*12`,(bd[c]||0)*12,F);r++}
+  const s=cs.reduce((q,c)=>q+(bd[c]||0),0);bt[n]={r,s};b.getCell(r,1).value='Total '+n.toLowerCase();f(b.getCell(r,3),`SUM(C${a}:C${r-1})`,s,F);f(b.getCell(r,4),`C${r}*12`,s*12,F);b.getRow(r).font={bold:true};r+=2}
+ b.getCell(r,1).value='Left over';const lo=bt.Income.s-bt.Spending.s-bt.Investments.s;f(b.getCell(r,3),`C${bt.Income.r}-C${bt.Spending.r}-C${bt.Investments.r}`,lo,F);f(b.getCell(r,4),`C${r}*12`,lo*12,F);b.getRow(r).font={bold:true};const bL=r;
+ b.getCell(r+2,1).value='Not in the budget';b.getCell(r+2,1).font={bold:true};b.getCell(r+3,1).value='Card bill payment';b.getCell(r+3,2).value='Left out, because the card purchases are already counted';b.getCell(r+4,1).value='Own transfer';b.getCell(r+4,2).value='Left out, because it only moves between your accounts';b.columns.forEach((c,i)=>c.width=[32,56,22,16][i]);
+ // Hidden lists: drop-down values, months and chart helpers
+ const cats=[...Object.keys(CATS),REVIEW];l.addRow(['Category','Type','','Months','Loaded','Budgeted spending','','Over budget','Left in budget','Rank']);cats.forEach((c,i)=>{l.getCell(i+2,1).value=c;l.getCell(i+2,2).value=CATS[c]||null});
+ months.forEach((x,i)=>{const q=i+2;l.getCell(q,4).value=day(x+'-01');l.getCell(q,4).numFmt='mmm yyyy';f(l.getCell(q,5),`IF(COUNTIFS(${R('A')},">="&D${q},${R('A')},"<"&EDATE(D${q},1))>0,1,0)`,loaded[i]);f(l.getCell(q,6),`E${q}*Budget!$C$${bt.Spending.r}`,loaded[i]*bt.Spending.s,F)});l.getCell(M+2,4).value='All months';
+ // Transactions
+ t.addRow(['Date','Name','Category','Amount','Direction','Account','Type','Counted as','Check','Statement text']);const cl={type:'list',allowBlank:true,formulae:[`Lists!$A$2:$A$${cats.length+1}`],showErrorMessage:true,errorTitle:'Category',error:'Choose a category from the budget list.'},dl={type:'list',allowBlank:true,formulae:['"In,Out"']};
+ for(let i=0;i<list.length+300;i++){const x=list[i],q=i+2,w=t.getRow(q);if(x){[day(x.date),x.name,x.cat,x.amount,x.dir,x.account].forEach((z,j)=>w.getCell(j+1).value=z);w.getCell(10).value=x.text}
+  w.getCell(3).dataValidation=cl;w.getCell(5).dataValidation=dl;w.getCell(3).font={color:blue};
+  f(w.getCell(7),`IF(D${q}="","",IFERROR(IF(VLOOKUP(C${q},Lists!$A$2:$B$${cats.length+1},2,FALSE)=0,NA(),VLOOKUP(C${q},Lists!$A$2:$B$${cats.length+1},2,FALSE)),IF(AND(E${q}="In",RIGHT(F${q},4)<>"card"),"Income","Expense")))`,x?x.type:'');
+  f(w.getCell(8),`IF(D${q}="","",IF(G${q}="Transfer",0,IF((G${q}="Income")=(E${q}="In"),D${q},-D${q})))`,x?(x.type==='Transfer'?0:x.value):'');
+  f(w.getCell(9),`IF(D${q}="","",IF(OR(C${q}="",C${q}="${REVIEW}"),"Choose a category",""))`,x&&x.cat===REVIEW?'Choose a category':'')}
+ t.columns.forEach((c,i)=>{c.width=[13,30,31,15,11,18,12,15,19,70][i];if(i===3||i===7)c.numFmt=F2});t.getColumn(1).numFmt='dd-mmm-yyyy';t.autoFilter='A1:J1';hd(t,1,1,10);
+ t.addConditionalFormatting({ref:`A2:I${last}`,rules:[{type:'expression',priority:1,formulae:['$I2="Choose a category"'],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFFFEB9C'}}}}]});
+ // Variance analysis: chosen month, then actual and variance for every month on the same rows
+ const H=8,HT=H+M,V=HT+2,VT=V+M,act=(ty,c)=>months.map(m=>tx.filter(x=>x.type===ty&&(!c||x.cat===c)&&x.date.startsWith(m)).reduce((s,x)=>s+x.value,0)),pickv=a=>sel?a[months.indexOf(sel)]:a.reduce((s,x)=>s+x,0);
+ v.getCell('A1').value='Variance analysis';v.getCell('A1').font={size:16,bold:true};v.getCell('A3').value='Month';v.getCell('A3').font={bold:true};const sc=v.getCell('B3');sc.value=sel?day(sel+'-01'):'All months';sc.numFmt='mmm yyyy';sc.font={bold:true,color:blue};sc.fill=fill('FFF9E5');sc.alignment={horizontal:'left'};sc.dataValidation={type:'list',allowBlank:false,formulae:[`Lists!$D$2:$D$${M+2}`]};
+ v.getCell('C3').value='Pick a month from the list. Plus means better than budget, minus means worse.';v.getCell('C3').font={color:grey};f(l.getCell('L2'),`IF(ISNUMBER(${VA}$B$3),1,SUM($E$2:$E$${M+1}))`,nV);l.getCell('L1').value='Months counted';
+ v.getCell(5,2).value='Chosen month';v.getCell(5,H).value='Actual by month';v.getCell(5,V).value='Variance by month';for(const c of[2,H,V])v.getCell(5,c).font={bold:true,size:12};
+ ['Category','Budget','Actual','Variance','Variance %','Result'].forEach((x,i)=>v.getCell(6,i+1).value=x);months.forEach((x,i)=>{for(const c of[H+i,V+i]){v.getCell(6,c).value=day(x+'-01');v.getCell(6,c).numFmt='mmm yy'}});v.getCell(6,HT).value=v.getCell(6,VT).value='Total';hd(v,6,1,6);hd(v,6,H,HT,'right');hd(v,6,V,VT,'right');for(const c of[2,3,4,5])v.getCell(6,c).alignment={horizontal:'right'};v.getColumn(6).alignment={horizontal:'left',indent:1};
+ const calc=q=>`IF(ISNUMBER($B$3),INDEX(${LT(H)}${q}:${LT(HT-1)}${q},MATCH($B$3,$${LT(H)}$6:$${LT(HT-1)}$6,0)),${LT(HT)}${q})`,row={},P={};r=7;
+ const res=(kind,b0,a0,x,un)=>un?'No budget':kind==='rev'?(a0?'Choose a category':''):kind==='Spending'?(x<-.5?'Over budget':a0>.9*b0&&a0>0?'Close to limit':'Within budget'):(x<-.5?'Below plan':'On plan');
+ const write=(q,label,kind,bud,A,make,bold)=>{// bud {ref,s}: monthly budget; make(i): formula for the actual of month i
+  const s=kind==='Spending'||kind==='rev'?-1:1,B0=bud.s*nV,A0=pickv(A),D0=s*(A0-B0),lt=LT;v.getCell(q,1).value=label;f(v.getCell(q,2),bud.ref?`${bud.ref}*Lists!$L$2`:'0',B0,F);f(v.getCell(q,3),calc(q),A0,F);f(v.getCell(q,4),s<0?`B${q}-C${q}`:`C${q}-B${q}`,D0,F);f(v.getCell(q,5),`IF(B${q}=0,"",D${q}/B${q})`,B0?D0/B0:'','0%');
+  f(v.getCell(q,6),kind==='rev'?`IF(C${q}=0,"","Choose a category")`:(kind==='Left'||bold?'':`IF(${bud.ref}="","No budget",`)+(kind==='Spending'?`IF(D${q}<-0.5,"Over budget",IF(AND(C${q}>0.9*B${q},C${q}>0),"Close to limit","Within budget"))`:`IF(D${q}<-0.5,"Below plan","On plan")`)+(kind==='Left'||bold?'':')'),res(kind,B0,A0,D0,bud.un));
+  A.forEach((x,i)=>{f(v.getCell(q,H+i),make(i),x,F);const y=s*(x-bud.s);f(v.getCell(q,V+i),`IF(Lists!$E$${i+2}=0,"",${s<0?'-1*':''}(${lt(H+i)}${q}-${bud.ref||'0'}))`,loaded[i]?y:'',F)});
+  f(v.getCell(q,HT),`SUM(${lt(H)}${q}:${lt(HT-1)}${q})`,A.reduce((s,x)=>s+x,0),F);f(v.getCell(q,VT),`SUM(${lt(V)}${q}:${lt(VT-1)}${q})`,A.reduce((z,x,i)=>z+(loaded[i]?s*(x-bud.s):0),0),F);if(bold)for(let c=1;c<=VT;c++)v.getCell(q,c).font={bold:true};P[label]={q,B0,A0,D0,A}};
+ const sm=(ty,c)=>i=>`SUMIFS(${R('H')},${R('G')},"${ty}",${R('C')},"${c}",${R('A')},">="&${LT(H+i)}$6,${R('A')},"<"&EDATE(${LT(H+i)}$6,1))`,TY={Income:'Income',Spending:'Expense',Investments:'Investment'};
+ for(const[n,cs]of SEC){v.getCell(r,1).value=n;for(let c=1;c<=VT;c++)if(c!==7&&c!==HT+1){v.getCell(r,c).fill=fill('F2F2F2')}v.getCell(r,1).font={bold:true};r++;const a=r;row[n]={a};for(const c of cs){write(r,c,n,{ref:`Budget!$C$${cell[c]}`,s:bd[c]||0,un:unset(c)},act(TY[n],c),sm(TY[n],c));r++}
+  if(n!=='Investments'){write(r,n==='Income'?'Not sorted yet (money in)':'Not sorted yet',"rev",{s:0},act(TY[n],REVIEW),sm(TY[n],REVIEW));r++}row[n].b=r-1;
+  write(r,'Total '+n.toLowerCase(),n,{ref:`Budget!$C$${bt[n].r}`,s:bt[n].s},act(TY[n]),i=>`SUM(${LT(H+i)}${a}:${LT(H+i)}${r-1})`,true);row[n].t=r;r+=2}
+ {const A=months.map((_,i)=>P['Total income'].A[i]-P['Total spending'].A[i]-P['Total investments'].A[i]);write(r,'Left over','Left',{ref:`Budget!$C$${bL}`,s:lo},A,i=>`${LT(H+i)}${row.Income.t}-${LT(H+i)}${row.Spending.t}-${LT(H+i)}${row.Investments.t}`,true)}const vEnd=r;
+ const sp=ECATS.map((c,i)=>{const p=P[c===REVIEW?'Not sorted yet':c],q=row.Spending.a+i;return{c:c===REVIEW?'Not sorted yet':c,q,...p,over:c===REVIEW||unset(c)?0:Math.max(0,p.A0-p.B0),left:c===REVIEW||unset(c)?0:Math.max(0,p.B0-p.A0)}});
+ sp.forEach((x,i)=>{const q=i+2,z=x.c==='Not sorted yet';x.rk=x.over+(100-i)/1e7;f(l.getCell(q,8),z?'0':`IF(${VA}F${x.q}="No budget",0,MAX(0,-${VA}D${x.q}))`,x.over,F);f(l.getCell(q,9),z?'0':`IF(${VA}F${x.q}="No budget",0,MAX(0,${VA}D${x.q}))`,x.left,F);f(l.getCell(q,10),`H${q}+(102-ROW())/10000000`,x.rk)});
+ const sN=sp.length+1,LR=q=>`Lists!$${q}$2:$${q}$${sN}`,VR=q=>`${VA}$${q}$${row.Spending.a}:$${q}$${row.Spending.b}`,nO=sp.filter(x=>x.over>.5).length,ovr=[...sp].sort((x,y)=>y.rk-x.rk),nU=P['Not sorted yet'].A0||P['Not sorted yet (money in)'].A0;
+ const headF=`IF(COUNTIF(${LR('H')},">0.5")=0,IF(Budget!$C$${bt.Spending.r}=0,"Add your monthly budget in the Budget sheet","No category is over budget"),COUNTIF(${LR('H')},">0.5")&IF(COUNTIF(${LR('H')},">0.5")=1," category is"," categories are")&" over budget. Biggest: "&INDEX(${VR('A')},MATCH(MAX(${LR('J')}),${LR('J')},0)))`,headV=!nO?(bt.Spending.s?'No category is over budget':'Add your monthly budget in the Budget sheet'):`${nO} ${nO===1?'category is':'categories are'} over budget. Biggest: ${ovr[0].c}`;
+ f(v.getCell('A2'),headF,headV).font={size:12,color:{argb:'FF9C0006'}};
+ v.getColumn(1).width=33;for(let c=2;c<=VT;c++)v.getColumn(c).width=c===7||c===HT+1?3:c===6?18:13;
+ const red={fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFFFC7CE'}},font:{color:{argb:'FF9C0006'}}},amber={fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFFFEB9C'}}},green={fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFC6EFCE'}}},is=(x,p,st)=>({type:'expression',priority:p,formulae:[`$F7="${x}"`],style:st});
+ v.addConditionalFormatting({ref:`F7:F${vEnd}`,rules:[is('Over budget',2,red),is('Below plan',3,red),is('Close to limit',4,amber),is('Choose a category',5,amber),is('Within budget',6,green),is('On plan',7,green)]});
+ // Charts
+ for(let i=1;i<=12;i++)d.getColumn(i).width=i===1?31:17;d.getCell('A1').value='Budget and actual';d.getCell('A1').font={size:20,bold:true};f(d.getCell('A2'),headF,headV).font={size:13,color:{argb:'FF9C0006'}};
+ d.getCell('A4').value='Month shown';d.getCell('A4').font={bold:true};f(d.getCell('B4'),`${VA}$B$3`,sel?day(sel+'-01'):'All months','mmm yyyy').font={bold:true};d.getCell('B4').alignment={horizontal:'left'};d.getCell('C4').value='Change it in cell B3 of Variance analysis.';d.getCell('C4').font={color:grey};
+ ['','Income','Spending','Investments','Left over'].forEach((x,i)=>d.getCell(6,i+1).value=x);hd(d,6,1,5,'right');[['Actual','C','A0'],['Budget','B','B0'],['Better or worse than budget','D','D0']].forEach(([n,q,z],i)=>{const w=7+i;d.getCell(w,1).value=n;['Total income','Total spending','Total investments','Left over'].forEach((k,j)=>{f(d.getCell(w,j+2),`${VA}${q}${P[k].q}`,P[k][z],F).font={bold:!i,size:i?11:14}})});
+ d.getCell('A11').value='Where you are overspending';d.getCell('A11').font={bold:true,size:13};['Category','Over by','Budget','Actual'].forEach((x,i)=>d.getCell(12,i+1).value=x);hd(d,12,1,4);for(const q of'BCD')d.getCell(q+12).alignment={horizontal:'right'};
+ for(let i=0;i<5;i++){const w=13+i,x=ovr[i],on=x&&x.over>.5,mt=`MATCH(LARGE(${LR('J')},${i+1}),${LR('J')},0)`,g=q=>`IF(LARGE(${LR('J')},${i+1})<=0.5,"",INDEX(${q},${mt}))`;f(d.getCell(w,1),g(VR('A')),on?x.c:'');f(d.getCell(w,2),g(LR('H')),on?x.over:'',F);f(d.getCell(w,3),g(VR('B')),on?x.B0:'',F);f(d.getCell(w,4),g(VR('C')),on?x.A0:'',F)}
+ const wn={};for(const x of tx)if(x.cat===WARN)wn[x.name]=(wn[x.name]||0)+x.value;const wl=Object.entries(wn).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]),wq=P[WARN].q,view=sel?tx.filter(x=>x.date.startsWith(sel)):tx;
+ f(d.getCell('F11'),`IF(${VA}C${wq}>0.5,"Warning: you sent money to others","No money sent to others")`,P[WARN].A0>.5?'Warning: you sent money to others':'No money sent to others').font={bold:true,size:13,color:{argb:'FF9C0006'}};d.getCell('F12').value='Name';d.getCell('H12').value='Amount';for(const q of['F12','G12','H12']){d.getCell(q).font={bold:true};d.getCell(q).fill=fill('FFC7CE')}d.getCell('H12').alignment={horizontal:'right'};
+ wl.forEach((n,i)=>{const w=13+i,x=`SUMIFS(${R('H')},${R('C')},"${WARN}",${R('B')},$F$${w}`;d.getCell('F'+w).value=n;f(d.getCell('H'+w),`IF(ISNUMBER($B$4),${x},${R('A')},">="&$B$4,${R('A')},"<"&EDATE($B$4,1)),${x}))`,view.filter(x=>x.cat===WARN&&x.name===n).reduce((s,x)=>s+x.value,0),F)});
+ for(const x of[b,t,v,d])x.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:x===t?0:1};wb.eachSheet(ws=>ws.eachRow(w=>w.eachCell(c=>{if(c.font&&!c.font.name)c.font={name:'Calibri',size:11,...c.font}})));
+ const cv={ref:VR('A'),v:sp.map(x=>x.c)},hr=q=>`${VA}$${LT(H)}$${q}:$${LT(HT-1)}$${q}`,mc={ref:hr(6),v:months.map(x=>serial(x+'-01')),date:true},ms=(k,color)=>({name:k,nameRef:`${VA}$A$${P[k].q}`,ref:hr(P[k].q),v:P[k].A,color}),pal=['2F75B5','E0A030','9DC3E6','7F7F7F','1F3864'],IR=q=>`${VA}$${q}$${row.Investments.a}:$${q}$${row.Investments.b}`,iv=ICATS.map(c=>P[c]);
+ return addCharts(await wb.xlsx.writeBuffer(),[
+  {title:'Budget and actual by category',dir:'bar',at:[0,19],size:[640,580],cats:cv,series:[{name:'Budget',nameRef:VA+'$B$6',ref:VR('B'),v:sp.map(x=>x.B0),color:'BFBFBF'},{name:'Actual',nameRef:VA+'$C$6',ref:VR('C'),v:sp.map(x=>x.A0),color:'2F75B5'}]},
+  {title:'Over budget and left in budget',dir:'bar',stacked:true,at:[5,19],size:[640,580],cats:cv,series:[{name:'Over budget',nameRef:'Lists!$H$1',ref:LR('H'),v:sp.map(x=>x.over),color:'E0436F'},{name:'Left in budget',nameRef:'Lists!$I$1',ref:LR('I'),v:sp.map(x=>x.left),color:'9DC3E6'}]},
+  {title:'Income, spending and investments by month',dir:'col',at:[0,50],size:[1290,340],cats:mc,series:[ms('Total income','9DC3E6'),{name:'Budgeted spending',nameRef:'Lists!$F$1',ref:`Lists!$F$2:$F$${M+1}`,v:loaded.map(x=>x*bt.Spending.s),color:'BFBFBF'},ms('Total spending','2F75B5'),ms('Total investments','1F3864')]},
+  {title:'Investments: budget and actual',dir:'bar',at:[0,69],size:[640,320],cats:{ref:IR('A'),v:ICATS},series:[{name:'Budget',nameRef:VA+'$B$6',ref:IR('B'),v:iv.map(x=>x.B0),color:'BFBFBF'},{name:'Actual',nameRef:VA+'$C$6',ref:IR('C'),v:iv.map(x=>x.A0),color:'2F75B5'}]},
+  {title:'Investments by month',dir:'col',at:[5,69],size:[640,320],cats:mc,series:ICATS.map((c,j)=>ms(c,pal[j]))}],4)}
+$('save').onclick=async()=>{if(sample){$('msg').textContent='Add a statement first. These are sample figures.';return}const b=$('save');b.disabled=true;$('msg').textContent='Making the file…';try{
+  const data=await workbook(),name='Statement transactions.xlsx',blob=new Blob([data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const d=self.claude&&claude.use?await claude.use('downloads'):null;if(!d&&!self.claude){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)}else if(!d){$('copies').hidden=false;$('msg').textContent='File downloads are not available for you on this page. Copy the tables below and paste them into Excel or Google Sheets.';b.disabled=false;return}
+  if(d)await d.save({filename:name,data:blob});{const n=tx.filter(t=>t.cat===REVIEW).length;$('msg').textContent='Excel file saved.'+(n?` ${n} transactions still need a category. They are yellow in the Transactions sheet.`:'')}}catch(e){$('msg').textContent='The file was not saved. '+(e&&e.message||'')}b.disabled=false};
+const tsv=a=>a.map(l=>l.map(x=>{const y=String(x??'').replace(/[\t\r\n]+/g,' ');return typeof x!=='number'&&/^[=+\-@]/.test(y)?"'"+y:y}).join('\t')).join('\n'),copy=async(a,what)=>{try{await navigator.clipboard.writeText(tsv(a));$('msg').textContent=what+' copied. Paste it into Excel or Google Sheets.'}catch{$('msg').textContent='Your browser blocked copying.'}};
+$('ct').onclick=()=>copy([['Date','Name','Category','Type','Counted as','Amount','Direction','Account'],...pick().slice().reverse().map(t=>[t.date,t.name,t.cat,t.type,t.type==='Transfer'?0:t.value,t.amount,t.dir,t.account])],'Transactions');
+$('cv').onclick=()=>{const l=pick(),n=Math.max(1,monthsIn(l).length),bd=B(),o=[['Category','Budget','Actual','Variance','Result']];for(const[ty,cs]of[['Income',[...INCATS,REVIEW]],['Expense',ECATS],['Investment',ICATS]]){let sb=0,sa=0;const g=ty==='Expense'?-1:1;for(const c of cs){const a=l.filter(t=>t.type===ty&&t.cat===c).reduce((s,t)=>s+t.value,0),b=(bd[c]||0)*n,v=g*(a-b);if(c===REVIEW&&!a)continue;sb+=b;sa+=a;o.push([c,b,a,v,c===REVIEW?'Choose a category':unset(c)?'No budget':ty==='Expense'?status(b,a,c):v<-.5?'Below plan':'On plan'])}o.push(['Total '+({Income:'income',Expense:'spending',Investment:'investments'})[ty],sb,sa,g*(sa-sb),''],[])}copy(o,'Variance analysis')};
+self.__wb=workbook;
+const hot=self.claude&&claude.hot,start=d=>{if(d&&d.files&&d.files.length){files=d.files;drawFiles()}rebuild();if(d&&d.month)$('month').value=d.month;draw()};
+if(hot&&hot.snapshot)hot.snapshot(()=>({files:files.filter(f=>f.state==='done').map(({name,state,r})=>({name,state,r})),month:$('month').value}));
+if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data)}</script>
+</body></html>

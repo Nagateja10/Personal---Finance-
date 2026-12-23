@@ -1,0 +1,6 @@
+# Never commit real statements or exports
+*.pdf
+*.xlsx
+*.zip
+!samples/*.pdf
+.DS_Store
